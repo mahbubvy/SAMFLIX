@@ -21,6 +21,8 @@ interface MovieRepository {
     // History functions
     suspend fun addToWatchHistory(movie: Movie)
     suspend fun updateWatchProgress(movieUrl: String, streamUrl: String, position: Long, duration: Long)
+    /** Where this video was left, in milliseconds; 0 when it is new or was finished. */
+    fun getResumePosition(movieUrl: String, streamUrl: String): Long
     suspend fun removeFromWatchHistory(movieUrl: String)
     fun getWatchHistoryFlow(): Flow<List<Movie>>
     /** Points history entries at a file's new location after it moved. */

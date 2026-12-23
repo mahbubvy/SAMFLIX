@@ -53,6 +53,9 @@ fun TvSeriesScreen(
     onFilterChange: (CatalogueFilter) -> Unit = {},
     viewModel: TvSeriesViewModel = hiltViewModel()
 ) {
+    val heroFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val isTv = com.potflix.util.TvUtils.isTelevision(androidx.compose.ui.platform.LocalContext.current)
+    var heroFocusedOnce by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val categories by viewModel.categories.collectAsState()
     val distinctCategories = remember(categories) { categories.distinctBy { it.id } }
     val trendingSeries by viewModel.trendingTv.collectAsState()
@@ -94,7 +97,15 @@ fun TvSeriesScreen(
                 if (trendingSeries.isNotEmpty()) {
                     item {
                         val heroMovie = trendingSeries.first()
+                        // On a TV, start with Play selected so the first remote press does something useful.
+                        if (isTv && !heroFocusedOnce) {
+                            LaunchedEffect(Unit) {
+                                kotlinx.coroutines.delay(300)
+                                if (runCatching { heroFocus.requestFocus() }.isSuccess) heroFocusedOnce = true
+                            }
+                        }
                         HeroBanner(
+                            playFocusRequester = heroFocus,
                             movie = heroMovie,
                             onPlayClick = {
                                 navController.playHero(heroMovie, viewModel::onHeroPlaybackStarted)
@@ -157,6 +168,7 @@ fun TvSeriesScreen(
         }
 
         CatalogueHeader(
+            downFocus = heroFocus,
             filter = filter,
             onFilterChange = onFilterChange,
             onOpenSettings = { navController.navigate(Screen.Settings.route) },

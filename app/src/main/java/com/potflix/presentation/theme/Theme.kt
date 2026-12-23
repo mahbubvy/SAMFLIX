@@ -5,6 +5,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.material.ripple.LocalRippleTheme
+import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material.ripple.RippleTheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
@@ -50,9 +56,25 @@ fun PotFlixTheme(content: @Composable () -> Unit) {
         }
     }
 
-    MaterialTheme(
-        colorScheme = SamColorScheme,
-        typography = Typography,
-        content = content
-    )
+    MaterialTheme(colorScheme = SamColorScheme, typography = Typography) {
+        // On a TV the remote moves a highlight; Material's default is a faint 10% wash that's
+        // hard to see from the sofa, so focused items get a strong white one instead (white, not
+        // blue, so it also shows on blue buttons).
+        val isTv = remember { com.potflix.util.TvUtils.isTelevision(view.context) }
+        if (isTv) {
+            CompositionLocalProvider(LocalRippleTheme provides TvRippleTheme, content = content)
+        } else {
+            content()
+        }
+    }
+}
+
+@Suppress("DEPRECATION_ERROR", "DEPRECATION")
+private object TvRippleTheme : RippleTheme {
+    @Composable
+    override fun defaultColor(): Color = Color.White
+
+    @Composable
+    override fun rippleAlpha(): RippleAlpha =
+        RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.28f, hoveredAlpha = 0.2f, pressedAlpha = 0.3f)
 }

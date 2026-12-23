@@ -4,6 +4,9 @@ import com.potflix.presentation.theme.*
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,12 +38,17 @@ fun HeroBanner(
     onInfoClick: () -> Unit,
     onMyListClick: () -> Unit = {},
     isMyList: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playFocusRequester: FocusRequester? = null
 ) {
+    // 520dp suits a phone held upright. On short screens (a 720p TV is 720dp tall) that would
+    // fill the screen, so keep it to just over half the height and let the first row show.
+    val screenHeight = LocalConfiguration.current.screenHeightDp
+    val heroHeight = if (screenHeight < 800) (screenHeight * 0.58f).dp else 520.dp
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(520.dp)
+            .height(heroHeight)
     ) {
         // Backdrop Image
         AsyncImage(
@@ -219,6 +227,7 @@ fun HeroBanner(
                 // Play Button (Primary CTA)
                 Button(
                     onClick = onPlayClick,
+                    modifier = if (playFocusRequester != null) Modifier.focusRequester(playFocusRequester) else Modifier,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White),
                     shape = RoundedCornerShape(6.dp),
                     contentPadding = PaddingValues(horizontal = 28.dp, vertical = 10.dp)

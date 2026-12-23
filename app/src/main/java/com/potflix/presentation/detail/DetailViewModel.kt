@@ -12,6 +12,9 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +61,10 @@ class DetailViewModel @Inject constructor(
 
     private val prefs = context.getSharedPreferences("potflix_prefs", Context.MODE_PRIVATE)
 
+    /** Where a movie was left, in milliseconds; decides between Play and Resume. */
+    private val _resumePosition = MutableStateFlow(0L)
+    val resumePosition = _resumePosition.asStateFlow()
+
     private val _selectedSeasonIndex = MutableStateFlow(0)
     val selectedSeasonIndex = _selectedSeasonIndex.asStateFlow()
 
@@ -87,6 +94,24 @@ class DetailViewModel @Inject constructor(
 
     init {
         loadDetails()
+        followPlayback()
+    }
+
+    /** Keeps Resume on the episode the player reached, which can be later than the one opened here. */
+    private fun followPlayback() {
+        viewModelScope.launch {
+            repository.getWatchHistoryFlow()
+                .map { history -> history.find { it.url == initialMovie.url }?.lastPlayedStreamUrl }
+                .distinctUntilChanged()
+                .collect { played ->
+                    // A downloaded copy's path doesn't match any episode in the list.
+                    if (initialMovie.type == "tv" && played != null && !played.startsWith("/")) saveLastPlayedEpisode(played)
+                }
+        }
+        viewModelScope.launch {
+            combine(repository.getWatchHistoryFlow(), _movie) { _, movie -> movie?.url }
+                .collect { url -> _resumePosition.value = url?.let { repository.getResumePosition(it, it) } ?: 0L }
+        }
     }
 
     fun reload() {

@@ -1,7 +1,7 @@
 package com.potflix.util
 
 /** An audio or subtitle stream; id -1 means none. */
-data class PlayerTrack(val id: Int, val name: String)
+data class PlayerTrack(val id: Int, val name: String, val language: String? = null)
 
 object LanguageUtils {
     data class LanguageOption(

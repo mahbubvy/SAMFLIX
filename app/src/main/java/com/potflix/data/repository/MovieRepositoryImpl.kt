@@ -36,6 +36,7 @@ class MovieRepositoryImpl @Inject constructor(
 ) : MovieRepository {
 
     private val prefs = context.getSharedPreferences("continue_watching_prefs", Context.MODE_PRIVATE)
+    private val resumeStore = ResumePositionStore(context.getSharedPreferences("resume_positions", Context.MODE_PRIVATE))
     private val gson = Gson()
     private val _watchHistory = MutableStateFlow<List<Movie>>(loadWatchHistory())
 
@@ -577,11 +578,12 @@ class MovieRepositoryImpl @Inject constructor(
     }
 
     override suspend fun updateWatchProgress(movieUrl: String, streamUrl: String, position: Long, duration: Long) {
-        if (position <= 0L && duration <= 0L) return // Nothing to save
+        if (position <= 0L) return // Nothing to save
         
         val currentHistory = _watchHistory.value.toMutableList()
         val index = currentHistory.indexOfFirst { it.url == movieUrl }
         val isWatched = duration > 0 && position >= (duration * 0.9)
+        resumeStore.set(streamUrl, position.takeIf { !isWatched })
         
         if (index != -1) {
             currentHistory[index] = currentHistory[index].copy(
@@ -618,6 +620,9 @@ class MovieRepositoryImpl @Inject constructor(
             prefs.edit().putStringSet("watched_streams", watchedSet).apply()
         }
     }
+
+    override fun getResumePosition(movieUrl: String, streamUrl: String): Long =
+        resumePosition(movieUrl, streamUrl, _watchHistory.value, resumeStore::get)
 
     override suspend fun removeFromWatchHistory(movieUrl: String) {
         val currentHistory = _watchHistory.value.toMutableList()

@@ -187,25 +187,37 @@ fun VideoPlayer(
         }
     }
 
-    val currentStreamUrlState by rememberUpdatedState(currentStreamUrl)
-
     val playerPrefs = remember { context.getSharedPreferences("player_settings", android.content.Context.MODE_PRIVATE) }
     var subtitleSizePercent by remember { mutableStateOf(playerPrefs.getInt("subtitle_size", 100)) }
 
     val mediaPlayer = remember { MpvController(context, subtitleSizePercent / 100.0) }
+    val relocationTried = remember { mutableSetOf<String>() }
+    val movedFrom = remember { mutableMapOf<String, String>() }
     val audioTracks by mediaPlayer.audioTracks
     val spuTracks by mediaPlayer.subtitleTracks
     var selectedAudioTrack by mediaPlayer.selectedAudio
     var selectedSpuTrack by mediaPlayer.selectedSubtitle
 
-    val playEpisode: (String, String) -> Unit = { newStreamUrl, newTitle ->
-        // Save current progress before switching
+    // The video mpv was last asked to open. Null while switching, when mpv still reports the old one's time.
+    var loadedStreamUrl by remember { mutableStateOf<String?>(null) }
+
+    fun saveProgress() {
+        val savedStreamUrl = loadedStreamUrl ?: return
+        if (!mediaPlayer.fileLoaded.value) return
+        // Read now: by the time the save runs, the player may already be on another video.
+        val savedTime = mediaPlayer.time
+        val savedLength = mediaPlayer.length
         movieRepository?.let { repo ->
             @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
             kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
-                repo.updateWatchProgress(movieUrl, currentStreamUrlState, mediaPlayer.time, mediaPlayer.length)
+                repo.updateWatchProgress(movieUrl, savedStreamUrl, savedTime, savedLength)
             }
         }
+    }
+
+    val playEpisode: (String, String) -> Unit = { newStreamUrl, newTitle ->
+        saveProgress()
+        loadedStreamUrl = null
         currentStreamUrl = newStreamUrl
         currentTitle = newTitle
     }
@@ -249,10 +261,17 @@ fun VideoPlayer(
 
     LaunchedEffect(currentStreamUrl, loadAttempt) {
         loadFailed = false
+        // Every video picks up where it was left, whichever screen or button started it.
+        val resumeUrl = movedFrom[currentStreamUrl] ?: currentStreamUrl
+        val startMs = movieRepository?.let { repo ->
+            repo.getResumePosition(movieUrl, currentStreamUrl).takeIf { it > 0L }
+                ?: repo.getResumePosition(movieUrl, resumeUrl)
+        } ?: playbackPosition
         mediaPlayer.load(
             url = playableUrl(currentStreamUrl),
-            startMs = if (currentStreamUrl == streamUrl) playbackPosition else 0L
+            startMs = startMs
         )
+        loadedStreamUrl = currentStreamUrl
     }
 
     val fileLoaded by mediaPlayer.fileLoaded
@@ -267,10 +286,19 @@ fun VideoPlayer(
         }
     }
 
-    LaunchedEffect(fileLoaded) {
-        if (fileLoaded) {
+    val audioChoiceKey = remember(title) { "audio_choice:${com.potflix.util.showKey(title)}" }
+    val loadedFiles by mediaPlayer.loadedFiles
+
+    LaunchedEffect(loadedFiles) {
+        if (loadedFiles > 0) {
+            // The audio last picked for this show comes before the language set in Settings.
+            val chosenAudio = playerPrefs.getString(audioChoiceKey, null)
+                ?.let { runCatching { com.google.gson.Gson().fromJson(it, com.potflix.util.AudioChoice::class.java) }.getOrNull() }
+                ?.let { com.potflix.util.findChosenAudio(audioTracks, it) }
             val preferredAudio = serverPreferences?.getPreferredAudioLanguage() ?: "en"
-            if (preferredAudio != "auto") {
+            if (chosenAudio != null) {
+                mediaPlayer.audioTrack = chosenAudio.id
+            } else if (preferredAudio != "auto") {
                 com.potflix.util.LanguageUtils.findMatchingTrack(audioTracks, preferredAudio, isSubtitle = false)
                     ?.let { mediaPlayer.audioTrack = it.id }
             }
@@ -315,22 +343,35 @@ fun VideoPlayer(
 
     DisposableEffect(mediaPlayer) {
         mediaPlayer.onLoadFailed = {
-            isControlsVisible = false
-            isScreenLocked = false
-            openSheet = PlayerSheet.None
-            showEpisodesPanel = false
-            loadFailed = true
+            val failedUrl = currentStreamUrl
+            // A stale catalogue link: the server renamed the folder. Look once for the new one.
+            if (failedUrl.startsWith("http") && relocationTried.add(failedUrl)) {
+                coroutineScope.launch {
+                    val moved = withContext(Dispatchers.IO) {
+                        runCatching { com.potflix.data.remote.MovedFileFinder.find(failedUrl) }.getOrNull()
+                    }
+                    if (moved != null && moved != failedUrl && currentStreamUrl == failedUrl) {
+                        android.util.Log.i("PlayerActivity", "Video moved on the server; playing $moved")
+                        movedFrom[moved] = failedUrl
+                        currentStreamUrl = moved
+                    } else {
+                        isControlsVisible = false
+                        isScreenLocked = false
+                        openSheet = PlayerSheet.None
+                        showEpisodesPanel = false
+                        loadFailed = true
+                    }
+                }
+            } else {
+                isControlsVisible = false
+                isScreenLocked = false
+                openSheet = PlayerSheet.None
+                showEpisodesPanel = false
+                loadFailed = true
+            }
         }
         onDispose {
-            val savedTime = mediaPlayer.time
-            val savedLength = mediaPlayer.length
-            val savedStreamUrl = currentStreamUrlState
-            movieRepository?.let { repo ->
-                @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-                kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
-                    repo.updateWatchProgress(movieUrl, savedStreamUrl, savedTime, savedLength)
-                }
-            }
+            saveProgress()
             mediaPlayer.onLoadFailed = null
             mediaPlayer.release()
         }
@@ -391,6 +432,8 @@ fun VideoPlayer(
                     if (isPlaying) {
                         mediaPlayer.pause()
                     }
+                    // Android may close the app in the background without another chance to save.
+                    saveProgress()
                 }
                 else -> {}
             }
@@ -933,7 +976,12 @@ fun VideoPlayer(
             sheet = openSheet,
             audioTracks = audioTracks,
             selectedAudio = selectedAudioTrack,
-            onSelectAudio = { mediaPlayer.audioTrack = it },
+            onSelectAudio = { trackId ->
+                mediaPlayer.audioTrack = trackId
+                com.potflix.util.audioChoiceOf(audioTracks, trackId)?.let { choice ->
+                    playerPrefs.edit().putString(audioChoiceKey, com.google.gson.Gson().toJson(choice)).apply()
+                }
+            },
             audioDelayMs = audioDelayMs,
             onAudioDelayChange = {
                 audioDelayMs = it
@@ -1006,7 +1054,14 @@ fun VideoPlayer(
                             Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(24.dp))
                         }
                     }
+                    // Opens at the playing episode, with the row above it visible for context.
+                    val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+                        initialFirstVisibleItemIndex = episodeRowIndex(seasons.map { it.episodes.size }, episodeIndex)
+                            .minus(1).coerceAtLeast(0)
+                    )
+                    val playingEpisodeUrl = allEpisodes.getOrNull(episodeIndex)?.url
                     androidx.compose.foundation.lazy.LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize()
                     ) {
                         seasons.forEach { season ->
@@ -1020,7 +1075,7 @@ fun VideoPlayer(
                             }
                             items(season.episodes.size) { index ->
                                 val episode = season.episodes[index]
-                                val isSelected = episode.url == currentStreamUrl
+                                val isSelected = episode.url == playingEpisodeUrl
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1054,6 +1109,17 @@ fun VideoPlayer(
             )
         }
     }
+}
+
+/** Row of an episode in the episodes panel, where each season adds a heading row above its episodes. */
+internal fun episodeRowIndex(episodesPerSeason: List<Int>, episodeIndex: Int): Int {
+    if (episodeIndex < 0) return 0
+    var before = 0
+    episodesPerSeason.forEachIndexed { seasonIndex, count ->
+        if (episodeIndex < before + count) return episodeIndex + seasonIndex + 1
+        before += count
+    }
+    return 0
 }
 
 /** Catalogue links can hold raw spaces, which a server rejects once mpv sends them as they are. */

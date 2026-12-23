@@ -16,6 +16,7 @@ import `is`.xyz.mpv.MPVNode
 import `is`.xyz.mpv.Utils
 
 private const val LARGE_CACHE_RAM_BYTES = 4L * 1024 * 1024 * 1024
+private const val SMALL_CACHE_RAM_BYTES = 2L * 1024 * 1024 * 1024
 
 /** Renders video and holds the options mpv must receive before it starts. */
 class MpvSurfaceView(context: Context, attrs: AttributeSet) : BaseMPVView(context, attrs) {
@@ -41,10 +42,16 @@ class MpvSurfaceView(context: Context, attrs: AttributeSet) : BaseMPVView(contex
         // Video kept behind the playhead is what makes short jumps back instant.
         val memory = ActivityManager.MemoryInfo()
         (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
-        val largeCache = memory.totalMem >= LARGE_CACHE_RAM_BYTES
+        // Devices with about 1 GB of RAM, such as budget TVs, get a small buffer so Android
+        // doesn't close the app for memory.
+        val (ahead, behind) = when {
+            memory.totalMem >= LARGE_CACHE_RAM_BYTES -> "150MiB" to "75MiB"
+            memory.totalMem >= SMALL_CACHE_RAM_BYTES -> "64MiB" to "32MiB"
+            else -> "32MiB" to "12MiB"
+        }
         MPVLib.setOptionString("cache", "yes")
-        MPVLib.setOptionString("demuxer-max-bytes", if (largeCache) "150MiB" else "64MiB")
-        MPVLib.setOptionString("demuxer-max-back-bytes", if (largeCache) "75MiB" else "32MiB")
+        MPVLib.setOptionString("demuxer-max-bytes", ahead)
+        MPVLib.setOptionString("demuxer-max-back-bytes", behind)
         MPVLib.setOptionString("network-timeout", "20")
 
         // The app chooses tracks itself from the viewer's language settings.
@@ -95,6 +102,8 @@ class MpvController(context: Context, subtitleScale: Double) : MPVLib.EventObser
     val cachedTimeMs = mutableStateOf(0L)
     val hardwareDecoding = mutableStateOf(true)
     val fileLoaded = mutableStateOf(false)
+    /** Goes up with every opened file, so quick switches between episodes are never missed. */
+    val loadedFiles = mutableStateOf(0)
     val playbackEnded = mutableStateOf(false)
     val audioTracks = mutableStateOf<List<PlayerTrack>>(emptyList())
     val subtitleTracks = mutableStateOf<List<PlayerTrack>>(emptyList())
@@ -283,7 +292,7 @@ class MpvController(context: Context, subtitleScale: Double) : MPVLib.EventObser
             val type = MPVLib.getPropertyString("track-list/$index/type")
             if (type != "audio" && type != "sub") continue
             val selected = MPVLib.getPropertyBoolean("track-list/$index/selected") == true
-            val track = PlayerTrack(id, trackName(index, id))
+            val track = PlayerTrack(id, trackName(index, id), MPVLib.getPropertyString("track-list/$index/lang"))
             if (type == "audio") {
                 audio += track
                 if (selected) audioSelection = id
@@ -362,6 +371,7 @@ class MpvController(context: Context, subtitleScale: Double) : MPVLib.EventObser
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> onMain {
                 refreshTracks()
                 fileLoaded.value = true
+                loadedFiles.value++
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> onMain {
                 seekTargetMs = null

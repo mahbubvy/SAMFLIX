@@ -72,6 +72,7 @@ fun DetailScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val selectedSeasonIndex by viewModel.selectedSeasonIndex.collectAsState()
     val lastPlayedEpisodeUrl by viewModel.lastPlayedEpisodeUrl.collectAsState()
+    val resumePosition by viewModel.resumePosition.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val selectedSeason = seasons.getOrNull(selectedSeasonIndex)
     
@@ -307,7 +308,7 @@ fun DetailScreen(
                             }
                         }
                     } else if (isMovieVideoUrl) {
-                        val isResume = (movie?.playbackPosition ?: 0L) > 60_000L
+                        val isResume = resumePosition > 60_000L
                         val movieDownloaded = downloads.find {
                             (it.streamUrl == movie?.url || (movie?.title != null && it.title.equals(movie?.title, ignoreCase = true))) &&
                             it.status == com.potflix.service.DownloadService.STATUS_SUCCESSFUL &&

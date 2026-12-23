@@ -1,5 +1,12 @@
 package com.potflix.presentation.home
 
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,12 +44,19 @@ fun CatalogueHeader(
     onFilterChange: (CatalogueFilter) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    syncMessage: String? = null
+    syncMessage: String? = null,
+    downFocus: FocusRequester? = null
 ) {
     val edge = screenEdgePadding()
     Column(
         modifier = modifier
             .fillMaxWidth()
+            // The header floats over the list, so the remote's "down" can't see the list below
+            // it and would jump to the tab bar. Send it to the hero's Play button instead.
+            .onPreviewKeyEvent { event ->
+                downFocus != null && event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
+                    runCatching { downFocus.requestFocus() }.isSuccess
+            }
             .background(
                 Brush.verticalGradient(
                     listOf(SamBackground.copy(alpha = 0.95f), SamBackground.copy(alpha = 0.7f), Color.Transparent)
